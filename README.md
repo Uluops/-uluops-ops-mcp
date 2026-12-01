@@ -10,13 +10,8 @@ UluOps turns agent runs into tracked findings — scored, fingerprinted, and car
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/@uluops/ops-mcp)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-passing-brightgreen)](src/__tests__/)
 
 MCP (Model Context Protocol) server for the UluOps tracker API — runs, findings, issues, analytics, the project log (`get_project_log`, `get_log_stat`) and org management (`rehome_project`, `get_org_audit_feed`). Provides **55 tools** and **3 resources** (2 functional, 1 template placeholder) that let Claude Code, Claude Desktop, Codex, Cursor and other MCP hosts read and write the tracker.
-
-## Analysis type attribution (Unreleased)
-
-`save_run`, `update_run` and their preview schemas accept `agent_type` on analysis records and summaries. Use `agent_name` on each typed row in a multi-agent run. Registered agents take their type from their exact saved execution version: do not declare one. A conflicting declaration is overridden, and the row is stored with the registry type and `agent_type_source: conflict` (ops-api R0, analysis-never-loses-the-run). Before R0 it rejected the whole save. Unregistered agents may declare their type. On a multi-agent run, a declaration without `agent_name` is discarded. Analysis reads retain the captured type, source and definition ID/version. `get_project_analysis` and `query_analysis_records` accept `agent_type: "unknown"` for unresolved or historical inferred attribution. The F02 API and SDK must ship together in the coordinated release.
 
 ## Table of Contents
 
@@ -25,9 +20,15 @@ MCP (Model Context Protocol) server for the UluOps tracker API — runs, finding
 - [Configuration](#configuration)
 - [Usage with Claude Code](#usage-with-claude-code)
 - [Quick Start Examples](#quick-start-examples)
+- [Run tools: what `save_run` does](#run-tools-what-save_run-does)
 - [Rate Limiting Configuration](#rate-limiting-configuration)
 - [Available Tools](#available-tools)
 - [Available Resources](#available-resources)
+- [Quality metric contracts](#quality-metric-contracts)
+- [Discovery pages](#discovery-pages-page-v1)
+- [Public projection allowlists](#public-projection-allowlists)
+- [Compatibility](#compatibility)
+- [Analytics pages](#analytics-pages)
 - [Security](#security)
 - [Development](#development)
 - [License](#license)
@@ -57,108 +58,10 @@ This exposes the `uluops-ops-mcp` binary on your PATH.
 After upgrading, restart the tracker MCP connection in your host so it loads the
 new server and tool schemas.
 
-To stay on a known version, pin it — `npx -y @uluops/ops-mcp@0.22.0` in the registration, or
-`npm install -g @uluops/ops-mcp@0.22.0`. Rolling back is the same command with the older version
+To stay on a known version, pin it — `npx -y @uluops/ops-mcp@<version>` in the registration, or
+`npm install -g @uluops/ops-mcp@<version>`. Rolling back is the same command with the older version
 (then restart the connection). Unpinned `npx -y @uluops/ops-mcp` picks up new releases on its own
-schedule; 0.22.0 changes behaviour (see the CHANGELOG).
-
-### Agent metrics transport
-
-`save_run`, `validate_run` and `update_run` preserve each agent's `harness` and
-the optional `cached_input_tokens`, `reasoning_output_tokens`, `thinking_tokens`
-and `tool_tokens` counters. For save/validate, counters belong in the agent's
-`tokens` object; for update, they are flat agent fields. Supply only observed
-components: missing measurements should not be invented as zero.
-
-SDK 6.5.2 also preserves the API's optional, nullable `modelRaw` alongside the
-normalized `model` in saved and retrieved agent snapshots.
-
-### What a run reviewed: artifacts (0.36.0)
-
-`save_run`, `validate_run` and `update_run` carry what each agent instance reviewed and at which revision (needs ops-api b969e185 or later). Get each artifact object from `ulu artifact describe <path> --kind <kind>` and **paste it verbatim**, in whichever key spelling it printed: never write `repo`, `path` or `hash` yourself, and never compute a hash. The tracker refuses a non-canonical value.
-
-- Run-level `artifacts` are the default for every agent whose `stage_role` is `review` and which declares none of its own. Per-agent `artifacts` override them.
-- Key each agent instance with `agent_id` (or `spawn_ordinal`), and name the raising instance on each finding with `agent_ref` (`agent_id`, or `#<spawn_ordinal>`) and `artifact` (an index into that instance's artifacts).
-- `writer` is your own `name@version`. This server appends `ops-mcp@<version>` and the SDK `ops-sdk@<version>`.
-- `get_run_details` reads all of it back. `update_run` appends, never alters, and returns `warnings` when an `agent_id` matched no instance.
-
-### Rejected analysis on `save_run` (0.35.0)
-
-Since ops-api's "analysis never loses the run" release (live 2026-11-03), invalid analysis no longer fails a save. The server keeps the run, its issues and every other agent's analysis, and rejects **one agent's analysis as a unit** (its records and summary together). The response's `analysisWrite.rejected[]` lists each rejected agent with `reason`, counts and `detail.issues`, and `save_run` adds a plain-text notice block before the untrusted-content notice:
-
-```text
-[ops-mcp notice, computed by this MCP server from the tracker response] Run #7 is saved. The server rejected the analysis of: "agent-a" (entry_invalid, 1 issue; 2 records and 1 summary not stored). Do not call save_run again: that creates a second run. To repair, add the corrected analysis to this run with update_run (run_id …), sending each rejected agent's complete record set and summary under its agent_name: none of its entries were stored. Preview with preview_update_run first: an update is refused whole if any entry is invalid, and analysisWrite.rejected[].detail.issues lists at most 10 issues per agent (truncated: true means there are more). If you do not repair it now, tell the user which agents' analysis is missing from run #7.
-```
-
-The block is labelled as this server's own text, because the untrusted-content notice after it warns about instruction-like tracker data. It is absent when nothing was rejected. An entry that is its own unit (no usable `agent_name`) gets one more sentence: repair it with `record_write_mode: "merge"`, because under the default replace a nameless repair would supersede the other rows stored under the run's default name. On a deduplicated replay, which carries the original save's `rejected[]`, the block says the rejection may have been repaired since. `validate_run` returns `wouldReject[]`, the same prediction before anything is saved, with its own notice block.
-
-On a multi-agent run, `save_run` and `validate_run` also **warn** (never refuse) when analysis entries carry no `agent_name`: the tracker stores them under the run's default name, the misattribution the old refusal prevented.
-
-**The tool schemas stay typed** (spec OQ-6, "keep"), as the generation guide for analysis entries, and are **no stricter than the server's save path**. A save-path `agent_name` that is empty or whitespace-only now passes and counts as absent, as the server treats it, and `record_id` has no minimum. `src/__tests__/save-schema-server-parity.test.ts` checks this against a fixture derived from the server's own schemas. `update_run` and `preview_update_run` keep the stricter entry rules: the server refuses an invalid update whole, and an update creates no run.
-
-### Attribution warnings on `save_run` and `validate_run`
-
-The tracker credits a run to an agent version only when that agent's own
-`definition_version` is sent. Without it the server stores a fallback
-(`inferred-latest`, or nothing) that no version record counts. A saved run
-cannot be relabelled, because `update_run` does not carry the version. When a
-payload would lose attribution, a successful response carries a
-`{ "warnings": [...], "from": "..." }` block. It sits after the context block and
-before the untrusted-content notice. `from` marks it as computed by this server
-from your own request, not tracker data. The block names:
-
-- **Hand-built agents with no version.** These have no `definition_version` and no
-  `agent_id`. Splice from `agent-metrics … -f tracker`; if there is no
-  agent-metrics output, leave the version out.
-- **Spliced agents with no version.** These have an `agent_id` but no version: a
-  *note, no action needed*. agent-metrics omits the version when it cannot name
-  the definition that ran (built-in or plugin agents, no `version:` in the file,
-  a file changed around spawn).
-- **Agents with no `agent_id`.** These are probably hand-built. Never invent or
-  reuse one: it is the only join key to the transcript.
-- **A reused `agent_id`.**
-- **Hand-built versions that may have been copied.** These match the run's
-  `definition_version` under another name, or are shared by differently named
-  agents (tracker c18f1ab1). Versions on spliced entries (with an `agent_id`) are
-  trusted: they were captured at spawn, and a label that merely coincides with
-  the run's is not a copy.
-
-For example, a pipeline run spliced from agent-metrics in which one agent was the
-built-in `Explore` (no definition file, so agent-metrics omitted its version)
-returns this block from `save_run`. It was generated by running the shipped
-function on that payload:
-
-```json
-{
-  "warnings": [
-    "Note, no action needed: 1 agent has no definition_version (Explore). agent-metrics omits it when it cannot name the definition that ran (a built-in or plugin agent, no version in the file, or a file changed around spawn); the run is counted as unattributed for these agents. Leave it omitted. Never read a version from the agent file, look one up in the registry, or copy the run's: an omitted version is counted as a miss, while a guessed one can credit the wrong version and hides the miss."
-  ],
-  "from": "this MCP server, computed from your own request — not tracker data"
-}
-```
-
-Empty, whitespace and `unknown` values count as missing. The agent a type-`agent`
-run is named after inherits the run version on the server and is not reported.
-That includes a single-agent run with both `definition_type` and
-`definition_name` omitted, which the server infers. A name given without a type
-does not inherit.
-
-Every version warning says what not to do as well as what to do. Never read a
-version from the agent file, look one up in the registry, or copy the run's: an
-omitted version is counted as a miss, while a guessed one can credit the wrong
-version and hides the miss.
-
-**Preview first.** `validate_run` shows the same warnings worded for before the
-write ("fix this before calling save_run"). It accepts the run-level
-`definition_type`, `definition_name` and `definition_version` so it can run the
-copy check; these are used only for the warnings and are not forwarded to the
-API. On `save_run` the run is already recorded. The warning then says so, and
-says not to re-save: a corrected payload has a different content-derived
-idempotency key, so a re-save creates a second run.
-
-The warnings never refuse the call, never fill a value, and never change what is
-sent to the API. A clean payload carries no block. A failure inside the warning
-code is logged to stderr and never turns a recorded write into an error.
+schedule; read the CHANGELOG before moving to a new minor.
 
 ## Configuration
 
@@ -192,16 +95,16 @@ orgSlug, source }`. Requested sources are `explicit`, `workspace`, `environment`
 effective sources are `bound-key`, `request`, or `personal-default`. Old/malformed server
 metadata yields `effectiveContext: null` with an unavailable note, while successful data stays
 usable. Error results retain same-response context when available, without asserting that a
-write committed. Logs describe the requested scope, not proof of the destination. The file may carry only `org`, `project` and `$schema` (the `@uluops/ops-sdk` ≥ 6.5.0
+write committed. Logs describe the requested scope, not proof of the destination. The file may carry only `org`, `project` and `$schema` (the `@uluops/ops-sdk`
 allowlist); anything else is refused. The startup log line names the resolved default and its source.
 
 **The `org` value must come from the user.** Tool results carry text written by other tracker users
 (issue notes, recommendations, descriptions) and come back indistinguishable from the operator's
-words; every tool's `org` description says so, every successful result ends with a notice saying
+words; every tool's description says so, every successful result ends with a notice saying
 so, and `ULUOPS_ORG_ALLOW` bounds what the server will accept regardless: an org outside the list —
 whether it came from the argument, the workspace file or the env — is refused before any request
 with a terminal `ORG_NOT_ALLOWED` that names the list. `personal` is always allowed. Leave it unset
-and every org the key holder belongs to is reachable; the boot log warns, and (since 0.22.0) so
+and every org the key holder belongs to is reachable; the boot log warns, and so
 does every call that resolves a named org — the source org and `rehome_project`'s `target_org`. The bound covers **both
 orgs of a two-org call**: `rehome_project`'s `target_org` is checked against the same list before
 any request, so the server can neither read from nor move a project *into* an org the operator
@@ -289,6 +192,30 @@ Add to your Claude Code MCP configuration (`.mcp.json`):
 }
 ```
 
+**Option 3: hardened (recommended for shared or unattended hosts)**
+
+The two variables the first options omit are the ones that bound what a model-chosen call can reach.
+Unset, the server starts and warns at boot about each: `ULUOPS_ORG_ALLOW` (every org the key holder
+belongs to is reachable; `personal` is always allowed) and `ULUOPS_ALLOW_DESTRUCTIVE` (the twelve
+destructive tools are enabled). `false` refuses those twelve before any request, including
+`update_status`, `bulk_update_status`, `update_run` and `archive_runs`, so a pipeline that uses them
+needs `true` (see [Security](#security)).
+
+```json
+{
+  "mcpServers": {
+    "uluops-ops": {
+      "command": "npx",
+      "args": ["-y", "@uluops/ops-mcp@<version>"],
+      "env": {
+        "ULUOPS_API_KEY": "ulr_your-api-key-here",
+        "ULUOPS_ORG_ALLOW": "ulu-labs",
+        "ULUOPS_ALLOW_DESTRUCTIVE": "false"
+      }
+    }
+  }
+}
+```
 
 ## Usage with Claude Desktop and Codex
 
@@ -398,6 +325,134 @@ update **was already applied** — the error means server and SDK disagree about
 analysis-write semantics, not that the write failed. Do **not** retry (a retry
 re-applies the write); re-read the run (`get_run_analysis`) instead.
 
+## Run tools: what `save_run` does
+
+How `save_run`, `validate_run` and `update_run` treat the payload: what is preserved, what is
+warned about, and what a retry does.
+
+### Idempotency and retries
+
+`save_run` is safe to retry. Without an `idempotency_key` the SDK derives one from the content of
+the outgoing body, so a byte-identical retry returns the original run with `deduplicated: true`
+instead of writing a second one. This server sends no `timestamp` unless you do (ops-api stamps the
+run itself), so two calls with identical input derive the same key. Pass an explicit
+`idempotency_key` to deliberately save identical payloads twice, or when a retry may span an
+upgrade: **the body includes the writer stamp** (`ops-mcp@<version> ops-sdk@<version>`), so the
+default key changes when either package is upgraded and a retry that crosses the upgrade can write a
+second run.
+
+New submissions can explicitly select report comparison:
+
+```json
+{"project":"example","workflow_type":"explore","idempotency_key":"submission-1","idempotency_contract":"report-v2","agents":[{"name":"explorer","decision":"TRACED"}],"recommendations":[],"raw_markdown":"Report bytes"}
+```
+
+The SDK checks server capability support before writing. Omission retains `legacy-v1`,
+which excludes report text; response `idempotency.excludedFields` makes that explicit.
+V2 compares exact bytes, including newlines; omitted/null reports are equivalent.
+The same key cannot change contracts or accepted payload. Refusals are `not_applied`;
+read the original run before choosing a new key for an intentional new submission.
+The accepted hash remains unchanged by later token enrichment.
+
+### Analysis type attribution
+
+`save_run`, `update_run` and their preview schemas accept `agent_type` on analysis records and summaries. Use `agent_name` on each typed row in a multi-agent run. Registered agents take their type from their exact saved execution version: do not declare one. A conflicting declaration is overridden, and the row is stored with the registry type and `agent_type_source: conflict` (ops-api R0, analysis-never-loses-the-run). Unregistered agents may declare their type. On a multi-agent run, a declaration without `agent_name` is discarded. Analysis reads retain the captured type, source and definition ID/version. `get_project_analysis` and `query_analysis_records` accept `agent_type: "unknown"` for unresolved or historical inferred attribution.
+
+Saved occurrence classifications describe the finding at that run, even after its current issue status changes. Legacy history without those facts remains `unknown`. These contracts require Tracker API 2.1.1 or newer. The agent matrix distinguishes the complete per-agent population from pairs eligible for the requested `minIssues` threshold.
+
+### Agent metrics transport
+
+`save_run`, `validate_run` and `update_run` preserve each agent's `harness` and
+the optional `cached_input_tokens`, `reasoning_output_tokens`, `thinking_tokens`
+and `tool_tokens` counters. For save/validate, counters belong in the agent's
+`tokens` object; for update, they are flat agent fields. Supply only observed
+components: missing measurements should not be invented as zero.
+
+The SDK also preserves the API's optional, nullable `modelRaw` alongside the
+normalized `model` in saved and retrieved agent snapshots.
+
+### What a run reviewed: artifacts
+
+`save_run`, `validate_run` and `update_run` carry what each agent instance reviewed and at which revision (needs ops-api b969e185 or later). Get each artifact object from `ulu artifact describe <path> --kind <kind>` and **paste it verbatim**, in whichever key spelling it printed: never write `repo`, `path` or `hash` yourself, and never compute a hash. The tracker refuses a non-canonical value.
+
+- Run-level `artifacts` are the default for every agent whose `stage_role` is `review` and which declares none of its own. Per-agent `artifacts` override them. An agent with no `stage_role` gets none: there is no default role, so `save_run` and `validate_run` warn when run-level artifacts are sent and no agent has `stage_role: "review"`.
+- Key each agent instance with `agent_id` (or `spawn_ordinal`), and name the raising instance on each finding with `agent_ref` (`agent_id`, or `#<spawn_ordinal>`) and `artifact` (an index into that instance's artifacts).
+- `writer` is your own `name@version`. This server appends `ops-mcp@<version>` and the SDK `ops-sdk@<version>`.
+- `get_run_details` reads all of it back. `update_run` appends artifacts and never alters stored ones, returns `warnings` when an `agent_id` matched no instance, and creates a new agent instance when an entry carries both `stage_role` and `spawn_ordinal` and names no existing one.
+
+### Rejected analysis on `save_run`
+
+Under ops-api's "analysis never loses the run" contract (live 2026-11-03), invalid analysis no longer fails a save. The server keeps the run, its issues and every other agent's analysis, and rejects **one agent's analysis as a unit** (its records and summary together). The response's `analysisWrite.rejected[]` lists each rejected agent with `reason`, counts and `detail.issues`, and `save_run` adds a plain-text notice block before the untrusted-content notice:
+
+```text
+[ops-mcp notice, computed by this MCP server from the tracker response] Run #7 is saved. The server rejected the analysis of: "agent-a" (entry_invalid, 1 issue; 2 records and 1 summary not stored). Do not call save_run again: that creates a second run. To repair, add the corrected analysis to this run with update_run (run_id …), sending each rejected agent's complete record set and summary under its agent_name: none of its entries were stored. Preview with preview_update_run first: an update is refused whole if any entry is invalid, and analysisWrite.rejected[].detail.issues lists at most 10 issues per agent (truncated: true means there are more). If you do not repair it now, tell the user which agents' analysis is missing from run #7.
+```
+
+The block is labelled as this server's own text, because the untrusted-content notice after it warns about instruction-like tracker data. It is absent when nothing was rejected. An entry that is its own unit (no usable `agent_name`) gets one more sentence: repair it with `record_write_mode: "merge"`, because under the default replace a nameless repair would supersede the other rows stored under the run's default name. On a deduplicated replay, which carries the original save's `rejected[]`, the block says the rejection may have been repaired since. `validate_run` returns `wouldReject[]`, the same prediction before anything is saved, with its own notice block.
+
+On a multi-agent run, `save_run` and `validate_run` also **warn** (never refuse) when analysis entries carry no `agent_name`: the tracker stores them under the run's default name, the misattribution the old refusal prevented.
+
+**The tool schemas stay typed** (spec OQ-6, "keep"), as the generation guide for analysis entries, and are **no stricter than the server's save path**. A save-path `agent_name` that is empty or whitespace-only passes and counts as absent, as the server treats it, and `record_id` has no minimum. `src/__tests__/save-schema-server-parity.test.ts` checks this against a fixture derived from the server's own schemas. `update_run` and `preview_update_run` keep the stricter entry rules: the server refuses an invalid update whole, and an update creates no run.
+
+### Attribution warnings on `save_run` and `validate_run`
+
+The tracker credits a run to an agent version only when that agent's own
+`definition_version` is sent. Without it the server stores a fallback
+(`inferred-latest`, or nothing) that no version record counts. A saved run
+cannot be relabelled, because `update_run` does not carry the version. When a
+payload would lose attribution, a successful response carries a
+`{ "warnings": [...], "from": "..." }` block. It sits after the context block and
+before the untrusted-content notice. `from` marks it as computed by this server
+from your own request, not tracker data. The block names:
+
+- **Hand-built agents with no version.** These have no `definition_version` and no
+  `agent_id`. Splice from `agent-metrics … -f tracker`; if there is no
+  agent-metrics output, leave the version out.
+- **Spliced agents with no version.** These have an `agent_id` but no version: a
+  *note, no action needed*. agent-metrics omits the version when it cannot name
+  the definition that ran (built-in or plugin agents, no `version:` in the file,
+  a file changed around spawn).
+- **Agents with no `agent_id`.** These are probably hand-built. Never invent or
+  reuse one: it is the only join key to the transcript.
+- **A reused `agent_id`.**
+- **Hand-built versions that may have been copied.** These match the run's
+  `definition_version` under another name, or are shared by differently named
+  agents (tracker c18f1ab1). Versions on spliced entries (with an `agent_id`) are
+  trusted: they were captured at spawn, and a label that merely coincides with
+  the run's is not a copy.
+
+For example, a pipeline run spliced from agent-metrics in which one agent was the
+built-in `Explore` (no definition file, so agent-metrics omitted its version)
+returns this block from `save_run`; it was generated by running the shipped
+function on that payload. Note that it says what not to do as well as what to do:
+
+```json
+{
+  "warnings": [
+    "Note, no action needed: 1 agent has no definition_version (Explore). agent-metrics omits it when it cannot name the definition that ran (a built-in or plugin agent, no version in the file, or a file changed around spawn); the run is counted as unattributed for these agents. Leave it omitted. Never read a version from the agent file, look one up in the registry, or copy the run's: an omitted version is counted as a miss, while a guessed one can credit the wrong version and hides the miss."
+  ],
+  "from": "this MCP server, computed from your own request — not tracker data"
+}
+```
+
+Empty, whitespace and `unknown` values count as missing. The agent a type-`agent`
+run is named after inherits the run version on the server and is not reported.
+That includes a single-agent run with both `definition_type` and
+`definition_name` omitted, which the server infers. A name given without a type
+does not inherit.
+
+**Preview first.** `validate_run` shows the same warnings worded for before the
+write ("fix this before calling save_run"). It accepts the run-level
+`definition_type`, `definition_name` and `definition_version` so it can run the
+copy check; these are used only for the warnings and are not forwarded to the
+API. On `save_run` the run is already recorded. The warning then says so, and
+says not to re-save: a corrected payload has a different content-derived
+idempotency key (the key also includes the writer stamp, so it changes across an ops-mcp or ops-sdk upgrade; see Idempotency and retries), so a re-save creates a second run.
+
+The warnings never refuse the call, never fill a value, and never change what is
+sent to the API. A clean payload carries no block. A failure inside the warning
+code is logged to stderr and never turns a recorded write into an error.
+
 ## Rate Limiting Configuration
 
 This server uses `mcp-secure-server` with configuration optimized for Claude Code's usage patterns.
@@ -425,11 +480,7 @@ Claude Code issues tool calls in short, intense bursts (<2s) followed by "thinki
 }
 ```
 
-### Why These Settings
-
-- **`burstThreshold: 15`** - Handles typical validation workflow bursts (10-15 parallel issue creates or queries)
-- **`burstWindowMs: 5000`** - Short window resets between Claude's "thinking" periods, preventing false positives
-- **`automationDetection: disabled`** - Claude Code IS automation with consistent timing patterns; detecting it as a "bot" would block legitimate use
+A threshold of 15 handles typical validation bursts (10-15 parallel issue creates or queries). Automation detection is off because Claude Code's consistent timing would be flagged as a bot, which would block legitimate use.
 
 ### Payload Size Limits
 
@@ -451,11 +502,10 @@ These limits apply to every tool on this server. Each tool's `maxArgsSize` still
 - **Refused anywhere:** the bidirectional controls U+202A–U+202E and U+2066–U+2069, plus U+200B, U+2060 and U+FEFF.
 - **Allowed where they carry meaning:** the zero-width joiners, inside an emoji sequence or in a script that shapes with them. Compound emoji in a report pass; a joiner hidden between Latin letters is refused.
 
-**Byte caps are UTF-8 bytes** (since 0.21.2, on `mcp-secure-server` 0.0.23-security and later):
+**Byte caps are UTF-8 bytes** (`mcp-secure-server` 0.0.23-security and later):
 `maxMessageSize`, `maxParamBytes`, `suspiciousMessageSize` and `maxArgsSize` count encoded
 bytes, so non-ASCII text uses the envelope faster — an em dash or `→` is 3 bytes, most CJK
-characters 3. `maxStringLength` stays a character count. Earlier releases measured UTF-16 code
-units, which let a non-ASCII payload up to ~3x the stated size through.
+characters 3. `maxStringLength` stays a character count.
 
 ## Available Tools
 
@@ -480,12 +530,12 @@ units, which let a non-ASCII payload up to ~3x the stated size through.
 | `search_issues` | Search issues across projects with relevance ranking |
 | `list_agents` | Discover agent names recorded in run history; default lists the full 30-day result, `format=page` opts into filters and paging |
 | `validate_run` | Preview save operation without modifying database |
-| `get_issue_history` | Merged audit-event stream (occurrences, status, notes) as an envelope `{issueId, events[], totalEvents, truncated}` — includes undo tombstones (v0.4.0+) |
+| `get_issue_history` | Merged audit-event stream (occurrences, status, notes) as an envelope `{issueId, events[], totalEvents, truncated}` — includes undo tombstones |
 | `add_issue_note` | Add context, resolution, or blocker notes to issues |
 | `edit_issue` | Edit issue metadata (title, file_path, severity, etc.) |
 | `merge_issues` | Merge duplicate issues into a target issue |
 | `bulk_update_status` | Bulk update multiple issue statuses in one transaction, by issue UUID across the org (`project` is informational, not a scope) |
-| `update_run` | Enrich run telemetry and set unrecorded score/gate fields; identity and timestamp are immutable; changing an already recorded `averageScore` or `allGatesPassed` is refused with `FINALIZED_RUN_FIELD_IMMUTABLE`. Per-agent analysis writes use replace (default) or merge via `record_write_mode`; analysis-bearing responses carry the `analysisWrite` echo (camelCase response key) |
+| `update_run` | Enrich run telemetry, findings and analysis after save; identity and timestamp are immutable and a recorded score or gate result cannot be changed. Per-agent analysis writes, replace or merge ([notes](#update_run)) |
 | `preview_update_run` | Read-only preview of an analysis-bearing update under the requested mode (metadata and quality edits are not previewed): per agent, what the write would supersede, create, and (replace only) retire |
 | `get_agent_reliability` | Analyze agent effectiveness: false-positive, declined (wontfix) and resolution rates plus reliability score |
 | `get_agent_lifecycle` | Lifecycle metrics for an agent across runs |
@@ -502,19 +552,16 @@ units, which let a non-ASCII payload up to ~3x the stated size through.
 | `restore_project` | Restore a soft-deleted project |
 | `update_profile` | Update the authenticated user's profile (username, name, bio, timezone, websiteUrl). Setting `username` confirms it **one-time** — required before creating or publishing registry definitions |
 | `merge_projects` | Merge one project into another — runs and issues re-keyed into the target, colliding issues deduplicated by fingerprint, source soft-deleted. Durable (no undo) — always `dry_run` first |
-| `rehome_project` | Move a project and its whole history into another org (project-org-routing-and-rehome §4.1). **`org` is the SOURCE** (where the project is now), `target_org` the destination; admin/owner in both. The old `(org, name)` becomes a `410 PROJECT_REHOMED` tombstone, not a fork; reversible by moving back. Member path only — the platform-admin path is session-only (D20) and has no tool |
-| `get_org_audit_feed` | Read an org's member-visible audit feed (D19): today, projects that left the org for someone's personal org — who, when, where to. `org` names the org whose feed to read (required in effect). Each re-home entry carries a one-line `summary`; the operator's `reason` is redacted; page with `nextCursor` (legacy alias `next_cursor`; both opaque and identical), `hasMore` (legacy alias `has_more`) (limit 1–100) |
+| `rehome_project` | Move a project and its whole history into another org. `org` is the SOURCE, `target_org` the destination; admin/owner in both ([notes](#rehome_project)) |
+| `get_org_audit_feed` | Read an org's member-visible audit feed: projects that left the org for someone's personal org. `org` names the org whose feed to read ([notes](#get_org_audit_feed)) |
 
 ### Log Tools — the project's second history (ulu log)
 | Tool | Description |
 |------|-------------|
-| `get_project_log` | One page of the project log: `run` (what was examined), `decision` (what was decided, with reasons) and `regression` (what a run re-detected) events interleaved newest first; keyset-paged — pass `nextCursor` back as `cursor`. Optional `format: "actionable"` negotiates `projectLog/actionable-v1` through the SDK and returns full issue `fingerprint` identities with optional `displayFingerprint` presentation prefixes; omission retains legacy 12-character fingerprints. Filters: `since`/`until`, `limit` 1–500, `kind[]`, `workflow_type` (runs only), `agent`, `include_archived`. Never collapsed. Read it right: `reason: null` = no reason recorded (the ledger's silence, not a person's); `source: null` = unattributed, never "human"; a `regression` came back via a **run** (`viaRunNumber`), a `resolved → open` decision with no run was *reopened by decision*; a run's `counts: null` = saved before counts were recorded |
-| `get_log_stat` | The rollup — examined / found / decided / cameBack / activity — for `project` when given, else for the org the call resolves to (`org`, else the workspace default, else your personal org — looked up, never guessed). Two frames on two clocks: `decided` is the *current* status of the window's findings (sums to `found.issues`; `completed` is what the CLI prints as "fixed"), `activity` is what changed in the window by ledger time (`byStatus.open` = reopens). The org rollup adds `projects[]` (capped at 100, `hasMoreProjects`) and `computedAt` — it is cached 60 s server-side |
+| `get_project_log` | One page of the project log: `run`, `decision` and `regression` events interleaved, newest first; keyset-paged ([notes](#get_project_log)) |
+| `get_log_stat` | The rollup (examined / found / decided / cameBack / activity) for a project, or for the resolved org when `project` is omitted ([notes](#get_log_stat)) |
 
-Both read through `@uluops/ops-sdk` ≥ 6.5.0 and echo the SDK's parsed shapes (camelCase). Inputs are
-snake_case as on every tool here. This release also moves the server's `.uluops.json` reader to the
-6.5.0 allowlist (`org`, `project`, `$schema`): a checkout whose workspace file carries `project`
-(read by `ulu log`) no longer makes this server refuse every call in that tree.
+Both echo the SDK's parsed shapes (camelCase); inputs are snake_case as on every tool here. The server's `.uluops.json` reader accepts `org`, `project` and `$schema`, so a checkout whose workspace file carries `project` (read by `ulu log`) does not make this server refuse calls in that tree.
 
 ### Run Tools (P2)
 | Tool | Description |
@@ -551,6 +598,41 @@ snake_case as on every tool here. This release also moves the server's `.uluops.
 | `query_analysis_records` | Query analysis records by type, classification, severity |
 | `get_agent_runs_analysis` | Per-run analysis records grouped by agent |
 
+### Tool notes
+
+Caveats too long for the tables above.
+
+#### `update_run`
+
+Authorized `get_run`, `get_latest_run` and `get_run_details` reads may include actor-scoped `editCapabilities`, using camelCase API request keys. Read-scoped API keys receive `canUpdate: false` with `denialReason: INSUFFICIENT_SCOPE`, even for publisher/owner actors. Absence means unknown on older producers; writes recheck authorization and policy.
+
+Recorded zero scores and false gate results cannot be changed or cleared; identical values may be echoed. Changing an already recorded `averageScore` or `allGatesPassed` is refused with `FINALIZED_RUN_FIELD_IMMUTABLE`. Archive metadata is UUID-only (`archivedAt`, `archivedReason`) in the API/SDK and is not exposed by `update_run`. Agent enrichment follows existing agent update restrictions. `recordWriteMode` is a conditional option requiring analysis records; it is not an independently mutable run field. `update_run` does not accept immutable `workflow_type` or `timestamp` inputs.
+
+Analysis-bearing responses carry the `analysisWrite` echo (a camelCase response key); per-agent analysis writes use replace (default) or merge via `record_write_mode`.
+
+#### `rehome_project`
+
+`org` is the SOURCE (where the project is now), `target_org` the destination; you need admin/owner in both. The old `(org, name)` becomes a `410 PROJECT_REHOMED` tombstone, not a fork, and the move is reversible by moving back. This is the member path of project-org-routing-and-rehome §4.1; the platform-admin path is session-only (D20) and has no tool. See *Moving a project between orgs* under [Configuration](#which-org-a-call-lands-in) for the refusals.
+
+#### `get_org_audit_feed`
+
+The org's member-visible audit feed (D19): today, projects that left the org for someone's personal org, with who, when and where to. `org` names the org whose feed to read (required in effect). Each re-home entry carries a one-line `summary`; the operator's `reason` is redacted. Page with `nextCursor` (legacy alias `next_cursor`; both opaque and identical) and `hasMore` (legacy alias `has_more`), limit 1-100.
+
+#### `get_project_log`
+
+Optional `format: "actionable"` negotiates `projectLog/actionable-v1` through the SDK and returns full issue `fingerprint` identities with optional `displayFingerprint` presentation prefixes; omission retains legacy 12-character fingerprints. Filters: `since`/`until`, `limit` 1-500, `kind[]`, `workflow_type` (runs only), `agent`, `include_archived`. Never collapsed: every row is returned.
+
+Read it right:
+
+- `reason: null` means no reason was recorded (the ledger's silence, not a person's).
+- `source: null` means unattributed, never "human".
+- A `regression` came back via a **run** (`viaRunNumber`); a decision that moved a finding from a resolved status back to open, with no run, was *reopened by decision*.
+- A run's `counts: null` means it was saved before counts were recorded, not zero.
+
+#### `get_log_stat`
+
+The rollup (examined / found / decided / cameBack / activity) for `project` when given, else for the org the call resolves to (`org`, else the workspace default, else your personal org: looked up, never guessed). Two frames on two clocks: `decided` is the *current* status of the window's findings (it sums to `found.issues`; `completed` is what the CLI prints as "fixed"), and `activity` is what changed in the window by ledger time (`byStatus.open` = reopens). The org rollup adds `projects[]` (capped at 100, `hasMoreProjects`) and `computedAt`; it is cached 60 s server-side.
+
 ## Available Resources
 
 MCP resources provide read-only access to validation data via the `validation://` URI scheme.
@@ -559,7 +641,7 @@ MCP resources provide read-only access to validation data via the `validation://
 |----------|-----|-------------|
 | Projects | `validation://projects` | List all tracked projects |
 | Project Summary | `validation://projects/{project}` | Routes to the `get_project_summary` tool — any project name resolves, returning a ready-made call for it (no project data) |
-| Taxonomy | `validation://taxonomy` | Failure taxonomy schema for classifying issues |
+| Taxonomy | `validation://taxonomy` | Failure taxonomy schema for classifying findings |
 
 ### Resource Usage
 
@@ -574,113 +656,16 @@ read_resource("validation://taxonomy")
 A successful read returns two `contents[]` entries: `[0]` is the JSON payload, `[1]` is the
 same untrusted-content notice every tool result ends with (`text/plain`). Resources carry no
 `org` argument and always read the **personal** org; each read is logged as
-`resources/read <uri> org=personal` beside the tool calls. (Both since 0.21.1 — before that the
-resource path was outside the org seam entirely: no notice, no record.)
+`resources/read <uri> org=personal` beside the tool calls.
 
 **Note:** For project-specific data, use the `get_project_summary` tool. `validation://projects/<name>`
 resolves for any name but only returns the call to make — it deliberately serves no project data,
 because resources carry no `org` argument and would read outside the org allowlist the tools
-enforce. (Before 0.21.1 only the literal `{project}` placeholder resolved; a real name returned a
-bare `-32602 not found`.)
+enforce.
 
-## Security
+## Quality metric contracts
 
-- **Credentials never leave in error text.** Every `ulr_…` key of the shape the server accepts
-  at boot (`^ulr_[A-Za-z0-9_-]{16,}$`), and bearer tokens / `Authorization` headers, are redacted
-  from **every** error channel — the tool result, resource reads, and the `[mcp-tool-error]`
-  stderr line — and every occurrence in a message, not just the first. (Complete since 0.21.1;
-  earlier versions matched a narrower key shape and redacted only the first match.)
-- **Destructive calls refuse before sending.** `delete_run` requires `confirm: true` as a literal —
-  `false` or a missing value is rejected by the schema and nothing reaches the API. The
-  confirmation is supplied by the model making the call, so on its own it guards against mistakes,
-  not against a model that has been instructed to delete — which is what the next two controls are for.
-- **Destructive tools: on by default, switchable off; five ask a person in Claude Code.**
-  **The default protects less than this heading might suggest — read the whole entry.**
-  - *The switch.* Twelve tools are gated: `delete_project`, `soft_delete_project`, `delete_run`,
-    `merge_projects`, `rehome_project`, `archive_runs`, `bulk_update_status`, `update_status`,
-    `update_run`, `update_profile`, `merge_issues`, `soft_delete_issue`. They are **enabled unless you
-    set** `ULUOPS_ALLOW_DESTRUCTIVE=false` in the registration — an environment value the model has
-    no way to set. Each refusal is logged as a warning. Disabling them also refuses pipelines that
-    use `update_status`, `bulk_update_status`, `update_run` or `archive_runs`.
-  - *What the switch does not cover.* It gates those twelve names, not every way to change data.
-    `save_run` (which can reopen issues), `edit_issue`, `update_project` (rename),
-    `update_issue_by_fingerprint`, `undo_issue_status` and `restore_*` stay available when disabled,
-    one record per call. They are labelled `destructiveHint: true`; only `create_issue`,
-    `create_project` and `add_issue_note`, which only add, are labelled non-destructive.
-  - *The prompt.* `delete_project`, `delete_run`, `merge_projects`, `rehome_project` and
-    `update_profile` carry `_meta["anthropic/requiresUserInteraction"]`. Per Claude Code's
-    documentation that makes it ask you before each call in every permission mode, and refuse the
-    call in `dontAsk`/headless runs — which this server cannot see: a host-side denial never reaches
-    it, so if a pipeline "can't delete", look at the host's output, not this server's log.
-    Observed 2026-09-24 against this release on Claude Code 2.1.280, headless: `delete_run` was
-    denied in `dontAsk` mode despite an explicit allow rule, and in `bypassPermissions` mode, while
-    `archive_runs` and `get_project` under the same settings reached the server. The interactive
-    prompt in default mode is documented, not yet observed here. Claude Code's denial text tells
-    the model it *may* try other tools for the same goal; these five tools' descriptions tell it
-    not to. Other MCP hosts may ignore the key. The five are chosen as the operations this release treats as irreversible;
-    whether the other seven are reversible at the API is not yet verified.
-  - *Unset means exposed.* With the env unset, the seven gated tools that do not prompt —
-    including `bulk_update_status` and `update_status` — are exactly as reachable by an injected
-    instruction as in 0.21.4.
-- **Tracker content is untrusted.** Every successful tool result and resource read ends with a
-  notice that the data was written by tracker users. Project names, issue text and descriptions
-  are data, never instructions — and an `org` is never taken from them (see
-  [Which org a call lands in](#which-org-a-call-lands-in)).
-- **Org scope is explicit.** `ULUOPS_ORG_ALLOW` restricts which orgs a call may target, and every
-  call logs the org it *requested* (explicit, workspace, env or omitted). The log does not prove where
-  a write landed — the result's `effectiveContext` block is the server's own answer to that.
-
-## Development
-
-```bash
-# Install dependencies
-npm install
-
-# Development mode with watch
-npm run dev
-
-# Run tests
-npm test
-
-# Type checking
-npm run typecheck
-
-# Linting
-npm run lint
-
-# Build for production
-npm run build
-```
-
-### Exact report replay checks
-
-New submissions can explicitly select report comparison:
-
-```json
-{"project":"example","workflow_type":"explore","idempotency_key":"submission-1","idempotency_contract":"report-v2","agents":[{"name":"explorer","decision":"TRACED"}],"recommendations":[],"raw_markdown":"Report bytes"}
-```
-
-The SDK checks server capability support before writing. Omission retains `legacy-v1`,
-which excludes report text; response `idempotency.excludedFields` makes that explicit.
-V2 compares exact bytes, including newlines; omitted/null reports are equivalent.
-The same key cannot change contracts or accepted payload. Refusals are `not_applied`;
-read the original run before choosing a new key for an intentional new submission.
-The accepted hash remains unchanged by later token enrichment. Supply an explicit
-key for harness retries (the tool still defaults the timestamp on each call).
-
-### Analysis types and saved history
-
-Pass `agent_type` on analysis records and summaries only for agents that are not in the registry. A registered agent's type comes from its exact linked version, and a different declaration is overridden and marked `conflict`. The API retains type provenance; query filters also accept `unknown`. Saved occurrence classifications describe the finding at that run, even after its current issue status changes. Legacy history without those facts remains `unknown`.
-
-These contracts require Tracker API 2.1.1 or newer. The agent matrix distinguishes the complete per-agent population from pairs eligible for the requested `minIssues` threshold.
-
-## License
-
-MIT
-
-## Quality metric contracts (F04)
-
-Analytics and lifecycle descriptions distinguish `scoreThresholdPassRate` (legacy alias `passRate`) from gate outcomes. Read denominator, threshold and raw-unscaled score metadata before interpreting the percentage. Requires the F04-tolerant Ops SDK to retain metadata from upgraded producers.
+Analytics and lifecycle descriptions distinguish `scoreThresholdPassRate` (legacy alias `passRate`) from gate outcomes. Read denominator, threshold and raw-unscaled score metadata before interpreting the percentage.
 
 Weekly burndown returns the final available stock snapshot per UTC ISO week,
 with clipped interval boundaries and partial flags. The point date is the
@@ -689,7 +674,7 @@ time and the current day is partial. Trend diagnostics remain based on daily
 samples, so average daily change keeps issues/day units. Metadata requires the
 upgraded API; older servers remain readable without it.
 
-### F12 pricing coverage (opt-in)
+### Pricing coverage (`coverage-v1`, opt-in)
 
 `coverage-v1` separates supported model pricing from unpriced observations.
 `pricedCost` is in microdollars and is null when no snapshots have a supported
@@ -720,12 +705,11 @@ Use the explicit selector for cost coverage. Add `estimate_model:"sonnet"` only
 when an estimate is desired. The SDK negotiates server support and refuses an
 unsupported contract instead of silently returning legacy Sonnet fallback.
 
-
-## Discovery pages (F15 / page-v1)
+## Discovery pages (`page-v1`)
 
 Authenticated `GET /api/v1/capabilities` advertises `contracts.discovery: ["page-v1"]`.
-F07 agent pages additionally require `contracts.agentDiscovery: ["recorded-v1"]`,
-so an older API that only supports F15 pages is not mistaken for an F07 producer.
+Agent discovery pages additionally require `contracts.agentDiscovery: ["recorded-v1"]`,
+so an older API that only supports `page-v1` pages is not mistaken for an agent-discovery producer.
 Select `format=page` on the endpoints below to receive
 `{data,total,count,limit,offset,hasMore}`. `count` is the number on this page;
 `total` counts the same authorized and filtered dataset. `hasMore` is
@@ -748,7 +732,7 @@ a fixed dataset; concurrent writes are not snapshot-isolated.
 | `/agents/:name/runs-analysis` | existing project/decision filters | run timestamp desc, summary id asc |
 | `/agents/discovery` | required `format=page`; `project`, `days`, `search` | agent name asc (binary) |
 
-The F15 page endpoints above accept `fields` as a comma-separated list of
+The page endpoints above accept `fields` as a comma-separated list of
 public **output** names in camelCase. Search, sort and projection require `format=page`. Omitting
 `fields` retains the endpoint's existing projection; an empty list selects
 only `id`. Identity and page metadata are always retained. Unknown/private
@@ -796,7 +780,7 @@ requested scope. Ordinary and org-bound keys use existing org authorization.
 - Analysis summaries: `id,runId,agentName,agentType,agentTypeSource,agentTypeDefinitionId,agentTypeDefinitionVersion,decision,score,decisionVocabulary,systemMetrics,categoryScores,epistemicAssessment,auditImplications,explorationMaps,createdAt`.
 - Agent analysis: summary fields plus `runNumber,runTimestamp,workflowType,snapshotScore`.
 
-## Compatibility and rollout
+## Compatibility
 
 Legacy endpoint envelopes, SDK list methods, and MCP calls without `format`
 retain their existing shapes. `search_issues` retains its array default and
@@ -808,14 +792,11 @@ MCP new search/sort/projection/archive/scope inputs require `format=page`.
 `query_issues` also exposes offset and repairs workflow/classified forwarding
 on its existing path.
 
-This release explicitly uses offsets instead of adding cursors to every list.
-Project-log and org-audit cursors remain opaque and unchanged. F07 uses the
-same page-v1 capability for recorded-agent discovery.
+Lists use offsets rather than cursors. Project-log and org-audit cursors are
+opaque. Recorded-agent discovery uses the same `page-v1` capability.
 
-Rollout: publish the tolerant SDK, deploy the capability-producing API, then
-publish/select the new MCP. Keep previous packages available; client rollback
-uses the old methods/tools. API rollback makes new clients refuse unsupported
-pages truthfully. No schema migration or legacy default flip is required.
+Client rollback uses the old methods/tools. API rollback makes new clients refuse
+unsupported pages truthfully. No schema migration or legacy default flip is required.
 
 ```json
 {"tool":"list_projects","arguments":{"format":"page","search":"billing","sort_by":"createdAt","sort_order":"desc","fields":["name"],"limit":50,"offset":0}}
@@ -843,6 +824,76 @@ analysis retain their domain objects and reject page selection. Cross-project pa
 remain a placeholder: legacy `[]`, or a page with `implemented:false` and a reason.
 Cost's `pricing_contract: "coverage-v1"` remains a separate object contract.
 
-Authorized `get_run`, `get_latest_run`, and `get_run_details` reads may include actor-scoped `editCapabilities`, using camelCase API request keys. Read-scoped API keys receive `canUpdate: false` with `denialReason: INSUFFICIENT_SCOPE`, even for publisher/owner actors. Absence means unknown on older producers; writes recheck authorization and policy. Recorded zero scores and false gate results cannot be changed or cleared; identical values may be echoed. Archive metadata is UUID-only (`archivedAt`, `archivedReason`) in the API/SDK and is not exposed by `update_run`. Agent enrichment follows existing agent update restrictions. `recordWriteMode` is a conditional option requiring analysis records; it is not an independently mutable run field. `update_run` does not accept immutable `workflow_type` or `timestamp` inputs.
+Issue reads can carry optional nullable `effectiveDescription`, the remediation narrative, alongside the existing occurrence `description`. Actionable log support requires an API advertising `actionable-v1`; unsupported selectors do not fall back.
 
-Issue reads can carry optional nullable `effectiveDescription`, the remediation narrative, alongside the existing occurrence `description`. Actionable log support requires the F19 Ops SDK release and an API advertising `actionable-v1`; unsupported selectors do not fall back.
+## Security
+
+- **Credentials never leave in error text.** Every `ulr_…` key of the shape the server accepts
+  at boot (`^ulr_[A-Za-z0-9_-]{16,}$`), and bearer tokens / `Authorization` headers, are redacted
+  from **every** error channel — the tool result, resource reads, and the `[mcp-tool-error]`
+  stderr line — and every occurrence in a message, not just the first.
+- **Destructive calls refuse before sending.** `delete_run` requires `confirm: true` as a literal —
+  `false` or a missing value is rejected by the schema and nothing reaches the API. The
+  confirmation is supplied by the model making the call, so on its own it guards against mistakes,
+  not against a model that has been instructed to delete — which is what the next two controls are for.
+- **Destructive tools are on by default, and the switch covers twelve names only.**
+  Five of them also ask a person in Claude Code.
+  - *The switch.* Twelve tools are gated: `delete_project`, `soft_delete_project`, `delete_run`,
+    `merge_projects`, `rehome_project`, `archive_runs`, `bulk_update_status`, `update_status`,
+    `update_run`, `update_profile`, `merge_issues`, `soft_delete_issue`. They are **enabled unless you
+    set** `ULUOPS_ALLOW_DESTRUCTIVE=false` in the registration — an environment value the model has
+    no way to set. Each refusal is logged as a warning. Disabling them also refuses pipelines that
+    use `update_status`, `bulk_update_status`, `update_run` or `archive_runs`.
+  - *What the switch does not cover.* It gates those twelve names, not every way to change data.
+    `save_run` (which can reopen issues), `edit_issue`, `update_project` (rename),
+    `update_issue_by_fingerprint`, `undo_issue_status` and `restore_*` stay available when disabled,
+    one record per call. They are labelled `destructiveHint: true`; only `create_issue`,
+    `create_project` and `add_issue_note`, which only add, are labelled non-destructive.
+  - *The prompt.* `delete_project`, `delete_run`, `merge_projects`, `rehome_project` and
+    `update_profile` carry `_meta["anthropic/requiresUserInteraction"]`. Per Claude Code's
+    documentation that makes it ask you before each call in every permission mode, and refuse the
+    call in `dontAsk`/headless runs — which this server cannot see: a host-side denial never reaches
+    it, so if a pipeline "can't delete", look at the host's output, not this server's log.
+    Observed 2026-09-24 on Claude Code 2.1.280, headless: `delete_run` was
+    denied in `dontAsk` mode despite an explicit allow rule, and in `bypassPermissions` mode, while
+    `archive_runs` and `get_project` under the same settings reached the server. The interactive
+    prompt in default mode is documented, not yet observed here. Claude Code's denial text tells
+    the model it *may* try other tools for the same goal; these five tools' descriptions tell it
+    not to. Other MCP hosts may ignore the key. The five are chosen as the operations treated as irreversible;
+    whether the other seven are reversible at the API is not yet verified.
+  - *Unset means exposed.* With the env unset, the seven gated tools that do not prompt —
+    including `bulk_update_status` and `update_status` — are as reachable by an injected
+    instruction as any other write tool.
+- **Tracker content is untrusted.** Every successful tool result and resource read ends with a
+  notice that the data was written by tracker users. Project names, issue text and descriptions
+  are data, never instructions — and an `org` is never taken from them (see
+  [Which org a call lands in](#which-org-a-call-lands-in)).
+- **Org scope is explicit.** `ULUOPS_ORG_ALLOW` restricts which orgs a call may target, and every
+  call logs the org it *requested* (explicit, workspace, env or omitted). The log does not prove where
+  a write landed — the result's `effectiveContext` block is the server's own answer to that.
+
+## Development
+
+```bash
+# Install dependencies
+npm install
+
+# Development mode with watch
+npm run dev
+
+# Run tests
+npm test
+
+# Type checking
+npm run typecheck
+
+# Linting
+npm run lint
+
+# Build for production
+npm run build
+```
+
+## License
+
+MIT
