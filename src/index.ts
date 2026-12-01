@@ -125,6 +125,15 @@ async function main(): Promise<void> {
 
   })();
 
+  // An invalid ULUOPS_ORG_SLUG (or a forbidden .uluops.json) makes the default org
+  // unresolvable. Boot continues, because a per-call `org` still works, but every org-less
+  // call re-resolves the same default and is refused with a 400 until it is fixed. The
+  // only boot-time signal used to be the `orgSource: invalid` field of an INFO record
+  // (consumer-validate run #18, dx #4), which an operator who typo'd the slug will not find.
+  if (orgDefault.error !== undefined) {
+    logger.warn(`Workspace default org could not be resolved: ${orgDefault.error}. The server is starting, but tool calls that omit \`org\` will be refused until ULUOPS_ORG_SLUG or the .uluops.json is fixed; calls that pass \`org\` still work.`);
+  }
+
   // Per-call org provenance → the structured log (security audit run #187 F8).
 
   setOrgCallSink((record) => { logger.info('tool call org', { ...record }); });

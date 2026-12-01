@@ -25,7 +25,7 @@ export function registerGetLatestRunTool(
 ): void {
   server.tool(
     'get_latest_run',
-    'Get the latest run for a project. Includes actor-scoped editCapabilities when supported: camelCase API request fields, required role, immutable and mutable fields, unchanged-only and UUID-only fields, and analysis-only preview scope. Absence means unknown; writes recheck policy. When the project exists but has no matching run, returns { run: null, message } rather than an error; a project that does not exist is still an error.',
+    'Get the latest run for a project. When the project exists but has no matching run, returns { run: null, message } rather than an error; a project that does not exist is still an error. The run carries actor-scoped editCapabilities when supported (what update_run would accept from you; camelCase API request keys); absence means unknown, and writes recheck policy.',
     GetLatestRunInputSchema.shape,
     createToolHandler(GetLatestRunInputSchema, async (n, scope) => {
       const project = n['project'] as string;

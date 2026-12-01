@@ -58,7 +58,7 @@ export function registerGetProjectLogTool(
     'One page of events (`run` | `decision` | `regression`), keyset-paged (`data[]`, `count`, `hasMore`, `nextCursor`): pass `nextCursor` back as `cursor`. ' +
     'Select format: actionable for full fingerprints to use in issue lookups; displayFingerprint is presentation text. Omission retains legacy prefixes. ' +
     'Read it right: a `decision` with `reason: null` has NO reason recorded (the ledger\'s silence, not a person\'s); `source: null` is unattributed, never "human"; ' +
-    'a `regression` is a finding a RUN re-detected (`viaRunNumber`), while a `resolved → open` decision with no run is reopened by decision — two different facts; ' +
+    'a `regression` is a finding a RUN re-detected (`viaRunNumber`), while a decision whose status moved from a resolved one (completed, wontfix, false-positive) back to open, with no run attached, was reopened by decision — two different facts; ' +
     'a run\'s `counts: null` means saved before counts were recorded, not zero. Never collapsed — every row is returned.',
     GetProjectLogInputSchema.shape,
     createToolHandler(GetProjectLogInputSchema, (n, scope) => {

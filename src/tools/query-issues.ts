@@ -28,7 +28,7 @@ export const QueryIssuesInputSchema = z.object({
   priority: PriorityFilterSchema.default('all'),
   agent: z.string().optional(),
   min_times_seen: toolInteger().positive().optional(),
-  include_resolved: z.boolean().default(false),
+  include_resolved: z.boolean().default(false).describe('Lifts the API\'s default exclusion of completed, wontfix and false-positive issues, but this tool always sends a status and the status alone decides the rows, so it changes nothing here. To read resolved issues set status to "all", "completed", "wontfix" or "false-positive".'),
   classified: z.boolean().optional(),
   failure_domain: FailureDomainSchema.optional(),
   failure_mode: z.string().optional(),

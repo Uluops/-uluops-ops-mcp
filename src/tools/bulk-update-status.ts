@@ -4,7 +4,7 @@
 
 import { z } from 'zod';
 import { STATUS_REASON_MAX_LENGTH, type OpsClient } from '@uluops/ops-sdk';
-import { IssueStatusSchema, type McpServerToolRegistration } from '../types/index.js';
+import { SettableIssueStatusSchema, type McpServerToolRegistration } from '../types/index.js';
 import { createToolHandler } from '../utils/tool-handler.js';
 import { toolGuid } from '../utils/tool-schema.js';
 
@@ -12,7 +12,7 @@ const BulkStatusUpdateSchema = z
   .object({
     issue_id: toolGuid().optional().describe('Issue UUID (preferred)'),
     id: toolGuid().optional().describe('Issue UUID (alias for issue_id)'),
-    status: IssueStatusSchema,
+    status: SettableIssueStatusSchema.describe('New status (not `merged`: that is the outcome of merge_issues)'),
     reason: z.string().max(STATUS_REASON_MAX_LENGTH).optional(),
   })
   .refine(

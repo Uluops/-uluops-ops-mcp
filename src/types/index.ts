@@ -37,6 +37,7 @@ export {
   PriorityFilterSchema,
   SeveritySchema,
   IssueStatusSchema,
+  SettableIssueStatusSchema,
   IssueStatusFilterSchema,
   FailureDomainSchema,
   ConfidenceSchema,

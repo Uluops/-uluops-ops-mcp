@@ -433,8 +433,8 @@ describe('P1 tool schemas', () => {
       expect(result.success).toBe(true);
     });
 
-    it('should accept all status values', () => {
-      for (const status of ['open', 'completed', 'deferred', 'wontfix', 'merged', 'false-positive']) {
+    it('should accept every settable status value (not merged: see consumer-validate-18.test.ts)', () => {
+      for (const status of ['open', 'completed', 'deferred', 'wontfix', 'false-positive', 'observation']) {
         const result = BulkUpdateStatusInputSchema.safeParse({
           project: 'test',
           updates: [{ issue_id: TEST_UUID_1, status }],

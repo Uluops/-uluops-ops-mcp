@@ -7,13 +7,13 @@
 import { z } from 'zod';
 import { STATUS_REASON_MAX_LENGTH, type OpsClient } from '@uluops/ops-sdk';
 import type { McpServerToolRegistration } from '../types/index.js';
-import { IssueStatusSchema } from '../types/schemas.js';
+import { SettableIssueStatusSchema } from '../types/schemas.js';
 import { createToolHandler } from '../utils/tool-handler.js';
 
 export const UpdateIssueByFingerprintInputSchema = z.object({
   fingerprint: z.string().min(1).describe('Issue SHA-256 fingerprint'),
   project: z.string().min(1).describe('Project name or UUID'),
-  status: IssueStatusSchema.describe('New status'),
+  status: SettableIssueStatusSchema.describe('New status (not `merged`: that is the outcome of merge_issues)'),
   reason: z.string().max(STATUS_REASON_MAX_LENGTH).optional().describe('Reason for status change'),
 });
 

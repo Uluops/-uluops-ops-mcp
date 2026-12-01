@@ -49,6 +49,17 @@ export const IssueStatusSchema = z.enum(['open', 'completed', 'deferred', 'wontf
 export type IssueStatus = z.infer<typeof IssueStatusSchema>;
 
 /**
+ * The statuses a caller may SET (update_status, bulk_update_status,
+ * update_issue_by_fingerprint). `merged` is read-only: ops-api refuses it
+ * ("merged is not settable — it is a merge OUTCOME", status.ts) because only
+ * merge_issues can produce it. `IssueStatusSchema` stays the READ vocabulary,
+ * so a filter or a response can still say `merged`. A settable schema that
+ * advertised it sent callers into a round-trip 400.
+ */
+export const SettableIssueStatusSchema = IssueStatusSchema.exclude(['merged']);
+export type SettableIssueStatus = z.infer<typeof SettableIssueStatusSchema>;
+
+/**
  * Issue status with 'all' option for queries
  */
 export const IssueStatusFilterSchema = z.enum(['open', 'completed', 'deferred', 'wontfix', 'merged', 'false-positive', 'observation', 'all']);

@@ -455,7 +455,7 @@ describe('Tool Handlers', () => {
       expect(mockOpsClient.runs.save).toHaveBeenCalledTimes(2);
     });
 
-    it('should inject an ISO timestamp when the caller omits one', async () => {
+    it('should send NO timestamp when the caller omits one (the API stamps it; see idempotency control in consumer-validate-18.test.ts)', async () => {
       mockOpsClient.runs.save.mockResolvedValue({
         run_id: TEST_UUID_1,
         run_number: 1,
@@ -469,10 +469,8 @@ describe('Tool Handlers', () => {
         agents: [{ name: 'code-validator', score: 85, decision: 'PASS' }],
       });
 
-      const call = mockOpsClient.runs.save.mock.calls[0][0] as { timestamp?: string };
-      expect(typeof call.timestamp).toBe('string');
-      // ISO 8601: 2026-06-05T18:58:16.000Z or similar
-      expect(call.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+      const call = mockOpsClient.runs.save.mock.calls[0][0] as Record<string, unknown>;
+      expect(call).not.toHaveProperty('timestamp');
     });
 
     it('should preserve a caller-supplied timestamp instead of overwriting', async () => {

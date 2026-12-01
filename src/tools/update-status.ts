@@ -6,7 +6,7 @@
 
 import { z } from 'zod';
 import { STATUS_REASON_MAX_LENGTH, type OpsClient } from '@uluops/ops-sdk';
-import { IssueStatusSchema, type McpServerToolRegistration } from '../types/index.js';
+import { SettableIssueStatusSchema, type McpServerToolRegistration } from '../types/index.js';
 import { createToolHandler } from '../utils/tool-handler.js';
 import { toolGuid } from '../utils/tool-schema.js';
 
@@ -16,7 +16,7 @@ const StatusUpdateSchema = z.object({
   fingerprint: z.string().optional().describe('Issue fingerprint hash'),
   file_path: z.string().optional().describe('File path (use with title)'),
   title: z.string().optional().describe('Issue title (use with file_path)'),
-  status: IssueStatusSchema.describe('New status'),
+  status: SettableIssueStatusSchema.describe('New status (not `merged`: that is the outcome of merge_issues)'),
   reason: z.string().max(STATUS_REASON_MAX_LENGTH).optional().describe('Reason for status change (max 1000 chars)'),
 })
   // T16: the schema used to accept an identifier-less update the domain

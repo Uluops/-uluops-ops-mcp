@@ -161,6 +161,37 @@ describe('Main Entry Point', () => {
     });
   });
 
+  describe('an unresolvable workspace org default is a WARN at boot (consumer-validate run #18, dx #4)', () => {
+    const slugWarned = (): boolean =>
+      mockLoggerInstance.warn.mock.calls.some((c) => String(c[0]).includes('default org could not be resolved'));
+    const withRealResolver = (): void => {
+      vi.doMock('@uluops/ops-sdk', async () => ({
+        ...(await vi.importActual<Record<string, unknown>>('@uluops/ops-sdk')),
+        OpsClient: vi.fn().mockImplementation(() => ({})),
+      }));
+    };
+    afterEach(() => { delete process.env['ULUOPS_ORG_SLUG']; });
+
+    it('an invalid ULUOPS_ORG_SLUG warns, names the cause, and boot continues', async () => {
+      process.env['ULUOPS_ORG_SLUG'] = 'Bad Slug!';
+      withRealResolver();
+      const { main } = await import('../index.js');
+      await main();
+      expect(slugWarned()).toBe(true);
+      const msg = String(mockLoggerInstance.warn.mock.calls.find((c) => String(c[0]).includes('default org could not be resolved'))?.[0]);
+      expect(msg).toContain('ULUOPS_ORG_SLUG');
+      expect(mockServerInstance.connect).toHaveBeenCalled();
+    });
+
+    it('control: a valid slug does not warn', async () => {
+      process.env['ULUOPS_ORG_SLUG'] = 'ulu-labs';
+      withRealResolver();
+      const { main } = await import('../index.js');
+      await main();
+      expect(slugWarned()).toBe(false);
+    });
+  });
+
   describe('main() function', () => {
     it('should execute full startup sequence', async () => {
       const { main } = await import('../index.js');
