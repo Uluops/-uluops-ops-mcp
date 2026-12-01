@@ -1,6 +1,6 @@
 {
   "name": "@uluops/ops-mcp",
-  "version": "0.36.1",
+  "version": "0.37.0",
   "description": "MCP server for the UluOps tracker API — runs, findings, issues, analytics, the project log and org management",
   "type": "module",
   "main": "dist/index.js",
@@ -87,6 +87,10 @@
     "vitest": "3.2.6"
   },
   "overrides": {
-    "hono": "4.13.7"
+    "hono": "4.13.23",
+    "@hono/node-server": "2.1.11",
+    "mcp-secure-server": {
+      "minimatch": "11.0.10"
+    }
   }
 }
