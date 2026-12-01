@@ -24,7 +24,7 @@ type Reg = { name: string; description: string; shape: Record<string, { descript
 
 function register(fn: (s: McpServerToolRegistration, c: OpsClient) => void, client: unknown): Reg {
   const seen: Reg[] = [];
-  fn({ tool: (name, description, shape, handler) => { seen.push({ name, description, shape: shape as Reg['shape'], handler: handler as Handler }); } }, client as OpsClient);
+  fn({ tool: (name, description, shape, handler) => { seen.push({ name, description, shape: shape as unknown as Reg['shape'], handler }); } }, client as OpsClient);
   const r = seen[0];
   if (r === undefined) throw new Error('not registered');
   return r;
@@ -77,17 +77,18 @@ describe('save_run idempotency (wittgenstein CGC-1)', () => {
 
 describe('`merged` is not a settable status (wittgenstein FR-1)', () => {
   const id = ID;
+  type Parsed = { success: boolean };
   it.each([
-    ['update_status', () => UpdateStatusInputSchema.safeParse({ project: 'p', updates: [{ id, status: 'merged' }] })],
-    ['bulk_update_status', () => BulkUpdateStatusInputSchema.safeParse({ updates: [{ id, status: 'merged' }] })],
-    ['update_issue_by_fingerprint', () => UpdateIssueByFingerprintInputSchema.safeParse({ fingerprint: 'f', project: 'p', status: 'merged' })],
+    ['update_status', (): Parsed => UpdateStatusInputSchema.safeParse({ project: 'p', updates: [{ id, status: 'merged' }] })],
+    ['bulk_update_status', (): Parsed => BulkUpdateStatusInputSchema.safeParse({ updates: [{ id, status: 'merged' }] })],
+    ['update_issue_by_fingerprint', (): Parsed => UpdateIssueByFingerprintInputSchema.safeParse({ fingerprint: 'f', project: 'p', status: 'merged' })],
   ])('%s refuses merged before the round trip', (_n, parse) => {
     expect(parse().success).toBe(false);
   });
   it.each([
-    ['update_status', () => UpdateStatusInputSchema.safeParse({ project: 'p', updates: [{ id, status: 'observation' }] })],
-    ['bulk_update_status', () => BulkUpdateStatusInputSchema.safeParse({ updates: [{ id, status: 'false-positive' }] })],
-    ['update_issue_by_fingerprint', () => UpdateIssueByFingerprintInputSchema.safeParse({ fingerprint: 'f', project: 'p', status: 'wontfix' })],
+    ['update_status', (): Parsed => UpdateStatusInputSchema.safeParse({ project: 'p', updates: [{ id, status: 'observation' }] })],
+    ['bulk_update_status', (): Parsed => BulkUpdateStatusInputSchema.safeParse({ updates: [{ id, status: 'false-positive' }] })],
+    ['update_issue_by_fingerprint', (): Parsed => UpdateIssueByFingerprintInputSchema.safeParse({ fingerprint: 'f', project: 'p', status: 'wontfix' })],
   ])('control: %s still accepts a settable status', (_n, parse) => {
     expect(parse().success).toBe(true);
   });
