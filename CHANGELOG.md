@@ -15,6 +15,25 @@ considered and left alone; readers scanning only for the standard headings lose 
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-01
+
+### Changed
+
+- **`@uluops/ops-sdk` 7.4.0 → 7.4.2** (exact pin), which brings `@uluops/sdk-core` 0.21.0 → 0.23.0.
+  - **Tools:** no tool, schema or response shape changes. The sdk-core changes are to its
+    artifact-description functions (`describeArtifact`, `describeRegistryArtifact`), which ops-mcp
+    does not call. The artifact types ops-sdk re-exports are unchanged.
+  - **Writer stamp:** `save_run`'s writer stamp now reads `ops-sdk@7.4.2`, so the default
+    idempotency key changes across this upgrade. A retry that crosses the upgrade without an
+    explicit `idempotency_key` can write a second run.
+
+### Security
+
+- **`cross-spawn` 7.0.6 → 7.1.2 in the lockfile** (GHSA-ghv9-86vm-4v8m, critical: command
+  injection when spawning batch files on Windows). It reaches the production tree through
+  `@uluops/ops-sdk` → `glob` → `foreground-child`. ops-mcp never spawns through it.
+  `prepublishOnly`'s audit refused the release until the bump; the change is lockfile-only.
+
 ## [0.36.0] - 2026-11-26
 
 ### Added
