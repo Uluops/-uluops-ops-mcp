@@ -19,6 +19,7 @@ import {
   NetworkError,
   TimeoutError,
   createErrorFromStatus,
+  ClientRefusedError,
 } from '@uluops/ops-sdk/errors';
 import { OpsApiError } from '@uluops/ops-sdk/errors';
 
@@ -237,13 +238,11 @@ describe('SDK Error Mapper', () => {
       expect(getErrorPayload(mapSdkErrorToMcp(error))['code']).toBe('SELF_ROLE_CHANGE');
     });
 
-    // sdk-core 0.24.0 builds ClientRefusedError as a ValidationError subclass with name
-    // 'ClientRefusedError' and code CLIENT_REFUSED. The installed ops-sdk still carries sdk-core
-    // 0.23.0, so build that exact shape from the ValidationError it exports.
-    // TODO(ops-sdk on sdk-core >= 0.24.0): construct the real ClientRefusedError here instead.
+    // The real class, through ops-sdk (sdk-core 0.24.0). `name` lets a test vary the name to show
+    // the branch keys on it and nothing else.
     function clientRefused(message: string, name = 'ClientRefusedError'): ValidationError {
-      const e = new ValidationError(message, { field: 'endpoint' }, undefined, 'CLIENT_REFUSED');
-      e.name = name;
+      const e = new ClientRefusedError(message, { field: 'endpoint' });
+      if (name !== 'ClientRefusedError') e.name = name;
       return e;
     }
 
