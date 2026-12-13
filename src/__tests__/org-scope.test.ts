@@ -68,13 +68,16 @@ describe('createToolHandler — org seam', () => {
     expect(callOf(sdk)[1]).toEqual({ org: 'ulu-labs', withResponseContext: true });
   });
 
-  it('an invalid org is a 400 (InputValidationError) and the SDK call is never made', async () => {
+  it('an invalid org is refused before sending (ops-sdk 8.0.0: InputValidationError named ClientRefusedError) and the SDK call is never made', async () => {
     const sdk = vi.fn();
     const res = await createToolHandler(schema, sdk, { toolName: 'save_run' })({ project: 'p', org: 'bad slug\r\nX: 1' });
     expect(res.isError).toBe(true);
     const p = payloadOf(res);
     expect(p.status).toBe(400);
-    expect(p.error_type).toBe('InputValidationError');
+    expect(p.error_type).toBe('ClientRefusedError');
+    expect(p.applied).toBe(false);
+    expect(p.field_errors).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'org' })]));
+    expect(String(p.suggestion)).toContain('client-side checks refused');
     expect(sdk).not.toHaveBeenCalled();
   });
 

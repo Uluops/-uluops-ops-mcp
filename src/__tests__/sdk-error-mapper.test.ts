@@ -20,6 +20,7 @@ import {
   TimeoutError,
   createErrorFromStatus,
   ClientRefusedError,
+  InputValidationError,
 } from '@uluops/ops-sdk/errors';
 import { OpsApiError } from '@uluops/ops-sdk/errors';
 
@@ -267,6 +268,30 @@ describe('SDK Error Mapper', () => {
       const payload = getErrorPayload(mapSdkErrorToMcp(e));
       expect(payload['error_type']).toBe('ClientRefusedError');
       expect(payload['suggestion']).toContain('Nothing was sent');
+    });
+
+    it('ops-sdk 8.0.0 InputValidationError: never sent, field_errors kept, argument wording', () => {
+      const e = new InputValidationError('Invalid save run: agents: Too small', [
+        { code: 'too_small', path: ['agents'], message: 'Too small' },
+        { code: 'invalid_type', path: ['project'], message: 'Required' },
+      ] as never);
+      expect(e.name).toBe('ClientRefusedError');
+      const payload = getErrorPayload(mapSdkErrorToMcp(e, 'save_run'));
+      expect(payload['error_type']).toBe('ClientRefusedError');
+      expect(payload['applied']).toBe(false);
+      expect(payload['error']).toBe('Invalid save run: agents: Too small: project: Required');
+      expect(payload['field_errors']).toEqual([
+        { path: 'agents', message: 'Too small' },
+        { path: 'project', message: 'Required' },
+      ]);
+      expect(payload['suggestion']).toContain('client-side checks refused');
+      expect(payload['suggestion']).not.toContain('request path');
+    });
+
+    it('a path refusal (no Zod issues) keeps the path wording and no field_errors', () => {
+      const payload = getErrorPayload(mapSdkErrorToMcp(new ClientRefusedError('Invalid path argument: dot segments (. or ..) are not allowed')));
+      expect(payload['suggestion']).toContain('request path');
+      expect(payload).not.toHaveProperty('field_errors');
     });
 
     it('a SERVER response carrying code CLIENT_REFUSED is not reported as never sent (review of ef0b862)', () => {

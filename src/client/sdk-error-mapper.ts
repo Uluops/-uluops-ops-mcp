@@ -145,6 +145,12 @@ const ERROR_SUGGESTIONS: Record<string, string> = {
     'Nothing was sent to the API: this MCP server will not put that value in a request path. An id or ' +
     'name of "." or "..", or one with a malformed %-escape, cannot address a resource. Use the real id or ' +
     'name (look it up with a list or query tool); retrying with the same value fails the same way.',
+  // ops-sdk >= 8.0.0: its own argument checks (InputValidationError) carry the ClientRefusedError
+  // name and the Zod issues on `errors`; those get this wording instead of the path wording above.
+  ClientRefusedArgument:
+    // "The request was not sent", not "nothing was sent": a tool may have made a read-only lookup
+    // first (get_log_stat lists orgs before refusing a missing org; ops-sdk 8.0.0 review).
+    "The request was not sent: client-side checks refused the named field(s). Fix them to match the tool's input schema; retrying with the same values fails the same way.",
   InputValidationError:
     "The request was rejected by client-side checks before reaching the API — fix the named field(s) to match the tool's input schema.",
 };
@@ -368,10 +374,15 @@ export function mapSdkErrorToMcp(error: unknown, toolName?: string): McpToolResp
   // code, so a response carrying CLIENT_REFUSED (on a write that may have landed) would be told
   // "applied: false" (review of ef0b862). Only sdk-core's constructor sets this name.
   if (errorType === 'ClientRefusedError') {
-    return buildErrorResponse(sanitizeErrorMessage((error as Error).message || 'Refused before sending'), {
+    // ops-sdk 8.0.0's InputValidationError arrives here too (same name), carrying Zod issues on
+    // `errors`: keep its per-field detail and the argument wording; a bare path refusal has none.
+    const { message, fieldErrors } = describeRefusal(error as Error, 'Refused before sending');
+    const isArgumentCheck = Array.isArray((error as { errors?: unknown }).errors);
+    return buildErrorResponse(message, {
       ...context,
-      suggestion: ERROR_SUGGESTIONS['ClientRefusedError'],
+      suggestion: ERROR_SUGGESTIONS[isArgumentCheck ? 'ClientRefusedArgument' : 'ClientRefusedError'],
       applied: false,
+      ...(fieldErrors.length > 0 ? { field_errors: fieldErrors } : {}),
     });
   }
 
@@ -752,35 +763,15 @@ export function mapSdkErrorToMcp(error: unknown, toolName?: string): McpToolResp
   // the Zod issues it carries, and a suggestion that speaks in tool terms.
   // Name-matched rather than instanceof to stay immune to dual-package
   // class-identity splits (the SdkApiError lesson, tracker bfb1575e).
+  // ops-sdk < 8.0.0 (a second ops-sdk copy in a consumer's tree): InputValidationError was a plain
+  // Error with this name. 8.0.0 gives it the ClientRefusedError name, handled above.
   if (error instanceof Error && error.name === 'InputValidationError') {
-    const rawIssues = (error as { errors?: unknown }).errors;
-    const fieldErrors = Array.isArray(rawIssues)
-      ? (rawIssues as unknown[])
-          .filter((i): i is Record<string, unknown> => typeof i === 'object' && i !== null)
-          .map((i) => ({
-            path: Array.isArray(i['path']) ? (i['path'] as Array<string | number>).join('.') : '?',
-            message: typeof i['message'] === 'string' ? i['message'] : 'invalid',
-          }))
-      : undefined;
-    // The SDK already writes the per-field text into its own message
-    // ("Invalid save run: agents: Too small: ..."), so appending every field
-    // unconditionally printed each one twice (consumer-validate run #13).
-    // Append only fields the message does not already carry — an SDK that
-    // formats a field differently (enum options, a path the message omits)
-    // still gets it surfaced; `field_errors` keeps the structured copy either way.
-    const message = sanitizeErrorMessage(error.message);
-    const formatted = fieldErrors
-      ?.map((e) => `${e.path}: ${e.message}`)
-      .filter((line) => !message.includes(line))
-      .join('; ');
-    return buildErrorResponse(
-      message + (formatted != null && formatted !== '' ? `: ${formatted}` : ''),
-      {
-        ...context,
-        status: 400,
-        ...(fieldErrors !== undefined && fieldErrors.length > 0 ? { field_errors: fieldErrors } : {}),
-      },
-    );
+    const { message, fieldErrors } = describeRefusal(error, error.message);
+    return buildErrorResponse(message, {
+      ...context,
+      status: 400,
+      ...(fieldErrors.length > 0 ? { field_errors: fieldErrors } : {}),
+    });
   }
 
   if (error instanceof Error) {
@@ -864,4 +855,31 @@ export function mapZodErrorToMcp(error: unknown, toolName?: string): McpToolResp
     ...(toolName != null ? { tool: toolName } : {}),
     suggestion: 'Check parameter types and required fields against the tool schema.',
   });
+}
+
+/**
+ * Message plus per-field detail for an error refused before sending. `errors` is the Zod issue
+ * list ops-sdk's InputValidationError carries; anything else yields no fields.
+ *
+ * The SDK already writes the per-field text into its own message ("Invalid save run: agents: Too
+ * small: ..."), so appending every field unconditionally printed each one twice (consumer-validate
+ * run #13). Only fields the message does not already carry are appended; `field_errors` keeps the
+ * structured copy either way.
+ */
+function describeRefusal(error: Error, fallback: string): { message: string; fieldErrors: Array<{ path: string; message: string }> } {
+  const rawIssues = (error as { errors?: unknown }).errors;
+  const fieldErrors = Array.isArray(rawIssues)
+    ? (rawIssues as unknown[])
+        .filter((i): i is Record<string, unknown> => typeof i === 'object' && i !== null)
+        .map((i) => ({
+          path: Array.isArray(i['path']) ? (i['path'] as Array<string | number>).join('.') : '?',
+          message: typeof i['message'] === 'string' ? i['message'] : 'invalid',
+        }))
+    : [];
+  const message = sanitizeErrorMessage(error.message || fallback);
+  const formatted = fieldErrors
+    .map((e) => `${e.path}: ${e.message}`)
+    .filter((line) => !message.includes(line))
+    .join('; ');
+  return { message: message + (formatted !== '' ? `: ${formatted}` : ''), fieldErrors };
 }
