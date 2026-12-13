@@ -31,13 +31,18 @@ const CREDENTIAL_PATTERNS: RegExp[] = [
   // Actual key/token values (not field names)
   /(?:api[_-]?key|apiKey)\s*[:=]\s*\S+/i,
   /bearer\s+[a-zA-Z0-9_\-.]+/i,
-  /authorization:\s*\S+/i,
+  // Scheme AND credential: `authorization: Basic <cred>` kept <cred> until 0.38.0, because \S+
+  // stopped at the scheme word (same form as sdk-core's sanitize.ts).
+  /authorization:\s*\S+(?:\s+\S+)?/i,
   // Must be at least as wide as the shape config/index.ts ACCEPTS
   // (`^ulr_[A-Za-z0-9_-]{16,}$`). Until 0.21.1 this read `[a-zA-Z0-9]{20,}`:
   // a key containing `-` or `_`, or with a 16–19 char tail, passed boot
   // validation and then walked straight past redaction (circumvention-
   // forecaster run #9 A12 / explorer run #11 T7, falsified run #12).
-  /ulr_[A-Za-z0-9_-]{16,}/,
+  // Bare delegated credentials carry the same base64url body (mcp-uluops-ai P1a-0-3, SA-M3):
+  // uloa_ (access token), ulor_ (refresh token), ulsvc_ (the MCP host's service credential).
+  // Before 0.38.0 only ulr_ was here, so a bare uloa_ in an upstream message passed through.
+  /(?:ulr|uloa|ulor|ulsvc)_[A-Za-z0-9_-]{16,}/,
   // Token/secret assignments with actual values
   /(?:token|secret)\s*[:=]\s*\S+/i,
   // Stack traces (internal implementation details)

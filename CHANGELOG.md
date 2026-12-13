@@ -15,6 +15,11 @@ considered and left alone; readers scanning only for the standard headings lose 
 
 ## [Unreleased]
 
+### Security
+
+- **Bare delegated tokens are redacted from tool errors and stderr** (mcp-uluops-ai P1a-0-3, SA-M3). `redactCredentials` matched bare `ulr_` keys only; a bare `uloa_` (access token), `ulor_` (refresh token) or `ulsvc_` (the remote MCP host's service credential) in an upstream message reached the tool result and the `[mcp-tool-error]` line whole. All four now share one pattern, base64url body, 16+ characters (the width boot validation accepts for `ulr_`).
+- **`authorization: <scheme> <credential>` keeps no credential.** The pattern stopped at the scheme word, so `authorization: Basic Zm9v…` became `[REDACTED] Zm9v…`. It now takes the following token too, as sdk-core's `sanitizeString` does.
+
 ## [0.37.0] - 2026-12-01
 
 Behaviour changes first: three change what a call does or refuses, one adds a warning. The rest is

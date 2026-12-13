@@ -70,6 +70,18 @@ describe('redactCredentials — accepted key shapes', () => {
     expect(redactCredentials('ULUOPS_API_KEY must start with "ulr_"')).toBe('ULUOPS_API_KEY must start with "ulr_"');
   });
 
+  it.each(['uloa', 'ulor', 'ulsvc'])('(P1a-0-3) redacts a bare %s_ token', (prefix) => {
+    const tok = `${prefix}_Ab3-dEf_GhIjKlMnOpQrSt`;
+    expect(redactCredentials(`upstream refused ${tok} here`)).toBe('upstream refused [REDACTED] here');
+  });
+
+  it('(P1a-0-3) control: ulr_ and the Bearer / authorization / token= forms are still redacted', () => {
+    expect(redactCredentials(`k ${KEY_HYPHEN}`)).not.toContain(KEY_HYPHEN);
+    expect(redactCredentials('Bearer abc.def-ghi')).not.toContain('abc.def');
+    expect(redactCredentials('authorization: Basic Zm9vOmJhcg==')).not.toContain('Zm9vOmJhcg');
+    expect(redactCredentials('token=s3cr3tvalue')).not.toContain('s3cr3tvalue');
+  });
+
   it('is idempotent across calls (global regexes carry no lastIndex state between messages)', () => {
     redactCredentials(`a ${KEY_24_ALNUM}`);
     expect(redactCredentials(`b ${KEY_24_ALNUM}`)).toBe('b [REDACTED]');
