@@ -136,6 +136,15 @@ const ERROR_SUGGESTIONS: Record<string, string> = {
     'records omitted from your payload MAY HAVE BEEN RETIRED. Note: retired (superseded) rows are INVISIBLE to get_run_analysis / ' +
     'get_run_details — those read live rows only; the dataset export with include_superseded: true is the surface that still shows them. ' +
     'Check API/SDK version alignment before writing again.',
+  // sdk-core >= 0.24.0: the SDK declined before sending. Inside a tool call only path refusals
+  // arrive here (an argument of `.` or `..`, a malformed escape); configuration refusals happen when
+  // the OpsClient is built in main() and stop the server at startup. It extends ValidationError, so
+  // without this entry and the branch below it took the API-rejection wording (consumer-validate
+  // run #7, -uluops-sdk-core).
+  ClientRefusedError:
+    'Nothing was sent to the API: this MCP server will not put that value in a request path. An id or ' +
+    'name of "." or "..", or one with a malformed %-escape, cannot address a resource. Use the real id or ' +
+    'name (look it up with a list or query tool); retrying with the same value fails the same way.',
   InputValidationError:
     "The request was rejected by client-side checks before reaching the API — fix the named field(s) to match the tool's input schema.",
 };
@@ -351,6 +360,19 @@ export function mapSdkErrorToMcp(error: unknown, toolName?: string): McpToolResp
         : 'Rate limit exceeded, please retry later.',
       { ...context, status: 429, ...(retryAfter != null ? { retry_after_seconds: retryAfter } : {}) },
     );
+  }
+
+  // Before isValidationError: ClientRefusedError is its subclass, and that branch speaks of the
+  // API's validation. Matched by NAME, not instanceof, for the dual-package reason given at
+  // InputValidationError below. Never by `code` alone: createErrorFromStatus keeps a server's own
+  // code, so a response carrying CLIENT_REFUSED (on a write that may have landed) would be told
+  // "applied: false" (review of ef0b862). Only sdk-core's constructor sets this name.
+  if (errorType === 'ClientRefusedError') {
+    return buildErrorResponse(sanitizeErrorMessage((error as Error).message || 'Refused before sending'), {
+      ...context,
+      suggestion: ERROR_SUGGESTIONS['ClientRefusedError'],
+      applied: false,
+    });
   }
 
   if (isValidationError(error)) {

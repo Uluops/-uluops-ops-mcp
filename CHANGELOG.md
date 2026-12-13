@@ -15,6 +15,11 @@ considered and left alone; readers scanning only for the standard headings lose 
 
 ## [Unreleased]
 
+### Changed
+
+- **A request the SDK refused before sending reads as such** (sdk-core consumer-validate run #7). sdk-core 0.24.0 throws `ClientRefusedError` (a `ValidationError` subclass) when it declines before sending. Inside a tool call that is a path refusal: an id or name argument of `.` or `..`, or one with a malformed %-escape. The mapper matched it as `ValidationError`, the API-rejection branch, so the model was told to re-check the tool schema, which cannot express the problem. It now gets `error_type: "ClientRefusedError"`, `applied: false`, and a suggestion that nothing was sent and the value cannot address a resource. Matched by error **name**, not `instanceof`, so it works whichever sdk-core copy ops-sdk carries. Not by `code`: sdk-core keeps a server's own `code`, so a response carrying `CLIENT_REFUSED` on a write that may have landed would have been told `applied: false` (review of the first cut). Configuration refusals (API key, base URL, timeout) happen when the client is built at startup and stop the server there; they never reach a tool result. With the current ops-sdk (sdk-core 0.23.0) no error carries that name, so nothing changes until ops-sdk moves to sdk-core 0.24.0.
+- **`ULUOPS_TRACKER_TIMEOUT` above 2147483647, `NaN` or `Infinity` is refused at startup** with a message naming the variable. Node's `setTimeout` runs such a delay as 1 ms, so every call timed out at once; sdk-core 0.24.0 refuses it too, but its message does not name the variable.
+
 ### Security
 
 - **Bare delegated tokens are redacted from tool errors and stderr** (mcp-uluops-ai P1a-0-3, SA-M3). `redactCredentials` matched bare `ulr_` keys only; a bare `uloa_` (access token), `ulor_` (refresh token) or `ulsvc_` (the remote MCP host's service credential) in an upstream message reached the tool result and the `[mcp-tool-error]` line whole. All four now share one pattern, base64url body, 16+ characters (the width boot validation accepts for `ulr_`).

@@ -18,6 +18,7 @@ import {
   UnprocessableError,
   NetworkError,
   TimeoutError,
+  createErrorFromStatus,
 } from '@uluops/ops-sdk/errors';
 import { OpsApiError } from '@uluops/ops-sdk/errors';
 
@@ -234,6 +235,75 @@ describe('SDK Error Mapper', () => {
       const error = new ForbiddenError('Cannot change your own role');
       Object.assign(error as unknown as Record<string, unknown>, { code: 'SELF_ROLE_CHANGE' });
       expect(getErrorPayload(mapSdkErrorToMcp(error))['code']).toBe('SELF_ROLE_CHANGE');
+    });
+
+    // sdk-core 0.24.0 builds ClientRefusedError as a ValidationError subclass with name
+    // 'ClientRefusedError' and code CLIENT_REFUSED. The installed ops-sdk still carries sdk-core
+    // 0.23.0, so build that exact shape from the ValidationError it exports.
+    // TODO(ops-sdk on sdk-core >= 0.24.0): construct the real ClientRefusedError here instead.
+    function clientRefused(message: string, name = 'ClientRefusedError'): ValidationError {
+      const e = new ValidationError(message, { field: 'endpoint' }, undefined, 'CLIENT_REFUSED');
+      e.name = name;
+      return e;
+    }
+
+    it('ClientRefusedError says nothing was sent, not that the API rejected it (sdk-core run #7)', () => {
+      const payload = getErrorPayload(
+        mapSdkErrorToMcp(clientRefused('Invalid path argument: dot segments (. or ..) are not allowed'), 'get_run'),
+      );
+      expect(payload['error']).toBe('Invalid path argument: dot segments (. or ..) are not allowed');
+      expect(payload['error_type']).toBe('ClientRefusedError');
+      expect(payload['code']).toBe('CLIENT_REFUSED');
+      expect(payload['status']).toBe(400);
+      expect(payload['applied']).toBe(false);
+      expect(payload['tool']).toBe('get_run');
+      expect(payload['suggestion']).toContain('Nothing was sent');
+      expect(payload['suggestion']).not.toContain('tool schema');
+      expect(payload).not.toHaveProperty('request_id');
+    });
+
+    it('ClientRefusedError is recognised by name, whatever the code (sdk-core copy split)', () => {
+      const e = clientRefused('Invalid path argument: malformed percent-encoding');
+      Object.defineProperty(e, 'code', { value: undefined });
+      const payload = getErrorPayload(mapSdkErrorToMcp(e));
+      expect(payload['error_type']).toBe('ClientRefusedError');
+      expect(payload['suggestion']).toContain('Nothing was sent');
+    });
+
+    it('a SERVER response carrying code CLIENT_REFUSED is not reported as never sent (review of ef0b862)', () => {
+      // createErrorFromStatus keeps the server's code; a 409 on a write may have landed.
+      for (const status of [400, 409, 422, 500]) {
+        const e = createErrorFromStatus(status, 'conflict', 'CLIENT_REFUSED', undefined, 'req-1');
+        const payload = getErrorPayload(mapSdkErrorToMcp(e, 'update_run'));
+        expect({ status, type: payload['error_type'] }).not.toEqual({ status, type: 'ClientRefusedError' });
+        expect(payload['applied']).toBeUndefined();
+        expect(payload['suggestion']).not.toEqual(expect.stringContaining('Nothing was sent'));
+      }
+    });
+
+    it('ClientRefusedError wins over the field_errors and reason paths of the validation branch', () => {
+      const withErrors = clientRefused('Invalid path argument: dot segments (. or ..) are not allowed');
+      Object.defineProperty(withErrors, 'details', { value: { reason: 'same_org', errors: [{ path: 'x', message: 'y' }] } });
+      const payload = getErrorPayload(mapSdkErrorToMcp(withErrors, 'rehome_project'));
+      expect(payload['error_type']).toBe('ClientRefusedError');
+      expect(payload['suggestion']).toContain('Nothing was sent');
+      expect(payload).not.toHaveProperty('field_errors');
+      expect(payload).not.toHaveProperty('reason');
+    });
+
+    it('ClientRefusedError message is redacted like every other branch', () => {
+      const key = 'ulr_' + 'Ab9_'.repeat(8);
+      const payload = getErrorPayload(mapSdkErrorToMcp(clientRefused(`Invalid path argument near ${key}`)));
+      expect(payload['error']).not.toContain(key);
+      expect(payload['error']).toContain('[REDACTED]');
+    });
+
+    it('control: an API 400 keeps the API-rejection wording', () => {
+      const payload = getErrorPayload(mapSdkErrorToMcp(new ValidationError('Validation failed', undefined, 'req-1')));
+      expect(payload['error_type']).toBe('ValidationError');
+      expect(payload['code']).toBe('VALIDATION_ERROR');
+      expect(payload['suggestion']).toContain('tool schema');
+      expect(payload).not.toHaveProperty('applied');
     });
 
     it('InputValidationError gets the standard envelope — status, tool, no SDK-speak (T27)', () => {

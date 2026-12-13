@@ -191,8 +191,10 @@ export function validateConfig(config: UluopsTrackerConfig): void {
     );
   }
 
-  if (config.api.timeout <= 0) {
-    throw new Error(`ULUOPS_TRACKER_TIMEOUT must be a positive number (got ${String(config.api.timeout)}).`);
+  // Upper bound: Node's setTimeout turns a longer delay into 1 ms, and sdk-core >= 0.24.0 refuses it
+  // with a message that does not name this variable.
+  if (!(config.api.timeout > 0 && config.api.timeout <= 2_147_483_647)) {
+    throw new Error(`ULUOPS_TRACKER_TIMEOUT must be a positive number of milliseconds, at most 2147483647 (got ${String(config.api.timeout)}).`);
   }
 
   if (config.api.retries < 0) {

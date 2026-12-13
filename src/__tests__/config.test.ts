@@ -239,6 +239,22 @@ describe('config', () => {
       expect(() => validateConfig(config)).toThrow('ULUOPS_TRACKER_TIMEOUT must be a positive number');
     });
 
+    it.each([2_147_483_648, Number.NaN, Number.POSITIVE_INFINITY])('should throw for timeout %s (setTimeout would run it as 1 ms)', (timeout) => {
+      const config = {
+        api: { baseUrl: 'https://api.example.com', apiKey: 'ulr_test_api_key_for_unit_tests', timeout, retries: 3 },
+        security: { logLevel: 'info' as const, enableLogging: false, verboseLogging: true, logPerformanceMetrics: true },
+      };
+      expect(() => validateConfig(config)).toThrow('ULUOPS_TRACKER_TIMEOUT must be a positive number of milliseconds, at most 2147483647');
+    });
+
+    it('should accept the largest timeout setTimeout honours', () => {
+      const config = {
+        api: { baseUrl: 'https://api.example.com', apiKey: 'ulr_test_api_key_for_unit_tests', timeout: 2_147_483_647, retries: 3 },
+        security: { logLevel: 'info' as const, enableLogging: false, verboseLogging: true, logPerformanceMetrics: true },
+      };
+      expect(() => validateConfig(config)).not.toThrow();
+    });
+
     it('should throw for negative retries', () => {
       const config = {
         api: {
